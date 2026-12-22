@@ -208,6 +208,50 @@ impl From<FingerprintError> for ServiceError {
 
 impl From<reqwest_websocket::Error> for ServiceError {
     fn from(error: reqwest_websocket::Error) -> Self {
-        Self::WsError(Box::new(error))
+        use reqwest_websocket::HandshakeError::UnexpectedStatusCode;
+        match error {
+            // A refused upgrade means what a refused request does.
+            reqwest_websocket::Error::Handshake(UnexpectedStatusCode(
+                reqwest::StatusCode::UNAUTHORIZED
+                | reqwest::StatusCode::FORBIDDEN,
+            )) => Self::Unauthorized,
+            error => Self::WsError(Box::new(error)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ServiceError;
+    use reqwest::StatusCode;
+    use reqwest_websocket::HandshakeError;
+
+    fn refused(status: StatusCode) -> ServiceError {
+        reqwest_websocket::Error::from(HandshakeError::UnexpectedStatusCode(
+            status,
+        ))
+        .into()
+    }
+
+    // The server refuses the websocket of a device whose credentials are
+    // no longer valid, as when it was unlinked, as it refuses its requests.
+    #[test]
+    fn a_websocket_refused_as_unauthorized_is_unauthorized() {
+        assert!(matches!(
+            refused(StatusCode::UNAUTHORIZED),
+            ServiceError::Unauthorized
+        ));
+        assert!(matches!(
+            refused(StatusCode::FORBIDDEN),
+            ServiceError::Unauthorized
+        ));
+    }
+
+    #[test]
+    fn a_websocket_refused_otherwise_stays_a_websocket_error() {
+        assert!(matches!(
+            refused(StatusCode::SERVICE_UNAVAILABLE),
+            ServiceError::WsError(_)
+        ));
     }
 }
